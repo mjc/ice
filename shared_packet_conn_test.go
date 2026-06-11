@@ -26,6 +26,7 @@ import (
 type countingPacketConn struct {
 	closeCount    atomic.Int32
 	writeDeadline atomic.Pointer[time.Time]
+	batches       [][][]byte
 }
 
 func (c *countingPacketConn) ReadFrom([]byte) (int, net.Addr, error) { return 0, nil, nil }
@@ -35,9 +36,18 @@ func (c *countingPacketConn) readFromContext(ctx context.Context, _ []byte) (int
 	return 0, nil, ctx.Err()
 }
 func (c *countingPacketConn) WriteTo([]byte, net.Addr) (int, error) { return 0, nil }
-func (c *countingPacketConn) LocalAddr() net.Addr                   { return nil }
-func (c *countingPacketConn) SetDeadline(time.Time) error           { return nil }
-func (c *countingPacketConn) SetReadDeadline(time.Time) error       { return nil }
+func (c *countingPacketConn) WriteBatchTo(packets [][]byte, _ net.Addr) (int, error) {
+	c.batches = append(c.batches, packets)
+	written := 0
+	for _, packet := range packets {
+		written += len(packet)
+	}
+
+	return written, nil
+}
+func (c *countingPacketConn) LocalAddr() net.Addr             { return nil }
+func (c *countingPacketConn) SetDeadline(time.Time) error     { return nil }
+func (c *countingPacketConn) SetReadDeadline(time.Time) error { return nil }
 
 func (c *countingPacketConn) SetWriteDeadline(t time.Time) error {
 	c.writeDeadline.Store(&t)
@@ -90,6 +100,22 @@ func TestSharedPacketConn_DoubleCloseIdempotent(t *testing.T) {
 
 	require.NoError(t, b.Close())
 	require.Equal(t, int32(1), underlying.closeCount.Load())
+}
+
+func TestSharedPacketConn_WriteBatchTo_ForwardsToUnderlying(t *testing.T) {
+	underlying := &countingPacketConn{}
+	var refs atomic.Int32
+	conn := newSharedPacketConn(underlying, &refs)
+	defer func() {
+		require.NoError(t, conn.Close())
+	}()
+
+	packets := [][]byte{{0x01}, {0x02, 0x03}}
+	written, err := conn.WriteBatchTo(packets, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1234})
+	require.NoError(t, err)
+	require.Equal(t, 3, written)
+	require.Len(t, underlying.batches, 1)
+	require.Equal(t, packets, underlying.batches[0])
 }
 
 // blockingReadPacketConn parks readFromContext until release is closed or ctx

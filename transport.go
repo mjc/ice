@@ -155,6 +155,41 @@ func (c *Conn) Write(packet []byte) (int, error) {
 	return n, err
 }
 
+// WriteBatch writes application data packets via the selected candidate pair.
+func (c *Conn) WriteBatch(packets [][]byte) (int, error) {
+	err := c.agent.loop.Err()
+	if err != nil {
+		return 0, err
+	}
+
+	for _, packet := range packets {
+		if stun.IsMessage(packet) {
+			return 0, errWriteSTUNMessageToIceConn
+		}
+	}
+
+	pair := c.agent.getSelectedPair()
+	if pair == nil {
+		if err = c.agent.loop.Run(c.agent.loop, func(_ context.Context) {
+			pair = c.agent.getBestValidCandidatePair()
+		}); err != nil {
+			return 0, err
+		}
+
+		if pair == nil {
+			return 0, err
+		}
+	}
+
+	n, err := pair.WriteBatch(packets)
+	if n > 0 {
+		c.bytesSent.Add(uint64(n))
+		pair.UpdatePacketSent(n)
+	}
+
+	return n, err
+}
+
 // GetCandidatePairsInfo returns snapshot information for all candidate pairs.
 // Use the returned ID with WriteToPair() to write to a specific pair.
 func (c *Conn) GetCandidatePairsInfo() []CandidatePairInfo {

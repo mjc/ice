@@ -425,6 +425,36 @@ func (c *candidateBase) writeTo(raw []byte, dst Candidate) (int, error) {
 	return n, nil
 }
 
+func (c *candidateBase) writeBatchTo(packets [][]byte, dst Candidate) (int, error) {
+	if writer, ok := c.conn.(interface {
+		WriteBatchTo(packets [][]byte, addr net.Addr) (int, error)
+	}); ok {
+		n, err := writer.WriteBatchTo(packets, dst.addr())
+		if err != nil {
+			if errors.Is(err, io.ErrClosedPipe) {
+				return n, err
+			}
+			c.agent().log.Infof("Failed to send packet batch: %v", err)
+
+			return n, nil
+		}
+		c.seen(true)
+
+		return n, nil
+	}
+
+	written := 0
+	for _, packet := range packets {
+		n, err := c.writeTo(packet, dst)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+
+	return written, nil
+}
+
 // TypePreference returns the type preference for this candidate.
 func (c *candidateBase) TypePreference() uint16 {
 	pref := c.Type().Preference()

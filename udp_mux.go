@@ -16,6 +16,7 @@ import (
 	"github.com/pion/stun/v3"
 	"github.com/pion/transport/v4"
 	"github.com/pion/transport/v4/stdnet"
+	"golang.org/x/net/ipv4"
 )
 
 // UDPMux allows multiple connections to go over a single UDP port.
@@ -252,6 +253,53 @@ func (m *UDPMuxDefault) Close() error {
 
 func (m *UDPMuxDefault) writeTo(buf []byte, rAddr net.Addr) (n int, err error) {
 	return m.params.UDPConn.WriteTo(buf, rAddr)
+}
+
+func (m *UDPMuxDefault) writeBatchTo(packets [][]byte, rAddr net.Addr) (int, error) {
+	if udpConn, ok := m.params.UDPConn.(*net.UDPConn); ok {
+		udpAddr, ok := rAddr.(*net.UDPAddr)
+		if ok && udpAddr.IP.To4() != nil {
+			messages := make([]ipv4.Message, len(packets))
+			for i, packet := range packets {
+				messages[i].Buffers = [][]byte{packet}
+				messages[i].Addr = rAddr
+			}
+
+			packetConn := ipv4.NewPacketConn(udpConn)
+			written := 0
+			for written < len(messages) {
+				n, err := packetConn.WriteBatch(messages[written:], 0)
+				written += n
+				if err != nil {
+					return bytesInMessages(messages[:written]), err
+				}
+			}
+
+			return bytesInMessages(messages), nil
+		}
+	}
+
+	written := 0
+	for _, packet := range packets {
+		n, err := m.writeTo(packet, rAddr)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+
+	return written, nil
+}
+
+func bytesInMessages(messages []ipv4.Message) int {
+	written := 0
+	for _, message := range messages {
+		for _, buffer := range message.Buffers {
+			written += len(buffer)
+		}
+	}
+
+	return written
 }
 
 func (m *UDPMuxDefault) registerConnForAddress(conn *udpMuxedConn, addr ipPort) {

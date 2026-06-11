@@ -84,6 +84,29 @@ func (s *sharedPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	return s.underlying.WriteTo(b, addr)
 }
 
+func (s *sharedPacketConn) WriteBatchTo(packets [][]byte, addr net.Addr) (int, error) {
+	if s.ctx.Err() != nil {
+		return 0, io.ErrClosedPipe
+	}
+
+	if writer, ok := s.underlying.(interface {
+		WriteBatchTo(packets [][]byte, addr net.Addr) (int, error)
+	}); ok {
+		return writer.WriteBatchTo(packets, addr)
+	}
+
+	written := 0
+	for _, packet := range packets {
+		n, err := s.underlying.WriteTo(packet, addr)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+
+	return written, nil
+}
+
 func (s *sharedPacketConn) LocalAddr() net.Addr {
 	return s.underlying.LocalAddr()
 }

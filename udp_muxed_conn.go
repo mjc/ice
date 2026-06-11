@@ -109,25 +109,44 @@ func (c *udpMuxedConn) WriteTo(buf []byte, rAddr net.Addr) (n int, err error) {
 	if c.isClosed() {
 		return 0, io.ErrClosedPipe
 	}
+	if err := c.registerRemoteAddress(rAddr); err != nil {
+		return 0, err
+	}
+
+	return c.params.Mux.writeTo(buf, rAddr)
+}
+
+func (c *udpMuxedConn) WriteBatchTo(packets [][]byte, rAddr net.Addr) (int, error) {
+	if c.isClosed() {
+		return 0, io.ErrClosedPipe
+	}
+	if err := c.registerRemoteAddress(rAddr); err != nil {
+		return 0, err
+	}
+
+	return c.params.Mux.writeBatchTo(packets, rAddr)
+}
+
+func (c *udpMuxedConn) registerRemoteAddress(rAddr net.Addr) error {
 	// Each time we write to a new address, we'll register it with the mux
 	netUDPAddr, ok := rAddr.(*net.UDPAddr)
 	if !ok {
-		return 0, errFailedToCastUDPAddr
+		return errFailedToCastUDPAddr
 	}
 
 	port := netUDPAddr.Port
 	if port < 0 || port > 0xFFFF {
-		return 0, ErrPort
+		return ErrPort
 	}
 	ipAndPort, err := newIPPort(netUDPAddr.IP, netUDPAddr.Zone, uint16(port))
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if !c.containsAddress(ipAndPort) {
 		c.addAddress(ipAndPort)
 	}
 
-	return c.params.Mux.writeTo(buf, rAddr)
+	return nil
 }
 
 func (c *udpMuxedConn) LocalAddr() net.Addr {

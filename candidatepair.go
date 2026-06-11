@@ -143,6 +143,25 @@ func (p *CandidatePair) Write(b []byte) (int, error) {
 	return p.Local.writeTo(b, p.Remote)
 }
 
+func (p *CandidatePair) WriteBatch(packets [][]byte) (int, error) {
+	if local, ok := p.Local.(interface {
+		writeBatchTo(packets [][]byte, dst Candidate) (int, error)
+	}); ok {
+		return local.writeBatchTo(packets, p.Remote)
+	}
+
+	written := 0
+	for _, packet := range packets {
+		n, err := p.Write(packet)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+
+	return written, nil
+}
+
 func (a *Agent) sendSTUN(msg *stun.Message, local, remote Candidate) {
 	_, err := local.writeTo(msg.Raw, remote)
 	if err != nil {
